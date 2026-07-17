@@ -6,6 +6,325 @@ Phone-based authentication using the [SendAfrica PHP SDK](https://github.com/moh
 
 ---
 
+## Full Working Sample Code
+
+### config.php
+
+```php
+<?php
+require_once __DIR__ . '/vendor/autoload.php';
+
+$config = [
+    'sendafrica_api_key' => 'YOUR_API_KEY',
+    'db_host' => 'localhost',
+    'db_name' => 'sendafrica_test',
+    'db_user' => 'root',
+    'db_pass' => '',
+];
+
+function db(): PDO {
+    static $pdo = null;
+    if ($pdo === null) {
+        global $config;
+        $pdo = new PDO(
+            "mysql:host={$config['db_host']};dbname={$config['db_name']}",
+            $config['db_user'],
+            $config['db_pass'],
+            [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]
+        );
+    }
+    return $pdo;
+}
+
+function client(): \SendAfrica\Client {
+    static $client = null;
+    if ($client === null) {
+        global $config;
+        $client = new \SendAfrica\Client($config['sendafrica_api_key']);
+    }
+    return $client;
+}
+```
+
+### register.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$name     = trim($_POST['name'] ?? '');
+$phone    = trim($_POST['phone'] ?? '');
+$password = $_POST['password'] ?? '';
+
+if (empty($name) || empty($phone) || strlen($password) < 6) {
+    echo json_encode(['success' => false, 'message' => 'All fields required. Password min 6 characters.']);
+    exit();
+}
+
+$exists = db()->prepare("SELECT id FROM users WHERE phone = ?");
+$exists->execute([$phone]);
+if ($exists->fetch()) {
+    echo json_encode(['success' => false, 'message' => 'Phone number already registered.']);
+    exit();
+}
+
+try {
+    $otp = client()->auth->sendCustomOtp($phone, 'Your code: {{code}}', length: 6, expiry: 10);
+} catch (\Exception $e) {
+    echo json_encode(['success' => false, 'message' => 'Failed to send code: ' . $e->getMessage()]);
+    exit();
+}
+
+$hash = client()->auth->hash($otp['otp']);
+db()->prepare("INSERT INTO users (phone, name, password_hash, reg_otp_hash, reg_otp_created_at) VALUES (?, ?, ?, ?, NOW())")
+    ->execute([$phone, $name, password_hash($password, PASSWORD_DEFAULT), $hash]);
+
+$_SESSION['pending_phone'] = $phone;
+
+echo json_encode(['success' => true, 'message' => 'Code sent to your phone.']);
+```
+
+### verify.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$phone = $_SESSION['pending_phone'] ?? '';
+$code  = trim($_POST['code'] ?? '');
+
+if (empty($phone)) {
+    echo json_encode(['success' => false, 'message' => 'No pending registration. Please register first.']);
+    exit();
+}
+
+if (empty($code)) {
+    echo json_encode(['success' => false, 'message' => 'Please enter the verification code.']);
+    exit();
+}
+
+$stmt = db()->prepare("SELECT id, reg_otp_hash, reg_otp_created_at FROM users WHERE phone = ?");
+$stmt->execute([$phone]);
+$user = $stmt->fetch();
+
+if (!$user) {
+    echo json_encode(['success' => false, 'message' => 'User not found.']);
+    exit();
+}
+
+$result = client()->auth->verifyWithExpiry($code, $user['reg_otp_hash'], $user['reg_otp_created_at'], expiryMinutes: 10);
+
+if ($result['valid']) {
+    db()->prepare("UPDATE users SET phone_verified = 1, reg_otp_hash = NULL, reg_otp_created_at = NULL WHERE id = ?")
+        ->execute([$user['id']]);
+
+    unset($_SESSION['pending_phone']);
+    echo json_encode(['success' => true, 'message' => 'Phone verified! You can now log in.']);
+} else {
+    echo json_encode(['success' => false, 'message' => $result['message']]);
+}
+```
+
+### login.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$phone    = trim($_POST['phone'] ?? '');
+$password = $_POST['password'] ?? '';
+
+if (empty($phone) || empty($password)) {
+    echo json_encode(['success' => false, 'message' => 'Phone and password are required.']);
+    exit();
+}
+
+$stmt = db()->prepare("SELECT id, name, phone, password_hash, phone_verified FROM users WHERE phone = ?");
+$stmt->execute([$phone]);
+$user = $stmt->fetch();
+
+if (!$user) {
+    echo json_encode(['success' => false, 'message' => 'No account found with that phone number.']);
+    exit();
+}
+
+if (!$user['phone_verified']) {
+    echo json_encode(['success' => false, 'message' => 'Phone not verified. Please verify first.']);
+    exit();
+}
+
+if (!password_verify($password, $user['password_hash'])) {
+    echo json_encode(['success' => false, 'message' => 'Incorrect password.']);
+    exit();
+}
+
+try {
+    $otp = client()->auth->sendCustomOtp($phone, 'Your login code: {{code}}', length: 6, expiry: 5);
+} catch (\Exception $e) {
+    echo json_encode(['success' => false, 'message' => 'Failed to send code: ' . $e->getMessage()]);
+    exit();
+}
+
+$hash = client()->auth->hash($otp['otp']);
+db()->prepare("UPDATE users SET login_otp_hash = ?, login_otp_created_at = NOW() WHERE id = ?")
+    ->execute([$hash, $user['id']]);
+
+$_SESSION['login_user_id'] = $user['id'];
+$_SESSION['login_phone']   = $phone;
+
+echo json_encode(['success' => true, 'message' => 'Login code sent to your phone.']);
+```
+
+### login-verify.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$userId = $_SESSION['login_user_id'] ?? null;
+$phone  = $_SESSION['login_phone'] ?? '';
+$code   = trim($_POST['code'] ?? '');
+
+if (!$userId) {
+    echo json_encode(['success' => false, 'message' => 'No pending login. Please login first.']);
+    exit();
+}
+
+if (empty($code)) {
+    echo json_encode(['success' => false, 'message' => 'Please enter the login code.']);
+    exit();
+}
+
+$stmt = db()->prepare("SELECT login_otp_hash, login_otp_created_at FROM users WHERE id = ?");
+$stmt->execute([$userId]);
+$user = $stmt->fetch();
+
+if (!$user || !$user['login_otp_hash']) {
+    echo json_encode(['success' => false, 'message' => 'No pending OTP. Please request a new code.']);
+    exit();
+}
+
+$result = client()->auth->verifyWithExpiry($code, $user['login_otp_hash'], $user['login_otp_created_at'], expiryMinutes: 5);
+
+if ($result['valid']) {
+    db()->prepare("UPDATE users SET login_otp_hash = NULL, login_otp_created_at = NULL WHERE id = ?")
+        ->execute([$userId]);
+
+    $stmt = db()->prepare("SELECT id, name, phone FROM users WHERE id = ?");
+    $stmt->execute([$userId]);
+    $loggedUser = $stmt->fetch();
+
+    $_SESSION['user_id']   = $loggedUser['id'];
+    $_SESSION['user_name'] = $loggedUser['name'];
+
+    unset($_SESSION['login_user_id'], $_SESSION['login_phone']);
+
+    echo json_encode(['success' => true, 'message' => 'Welcome back, ' . $loggedUser['name'] . '!', 'redirect' => 'dashboard.php']);
+} else {
+    echo json_encode(['success' => false, 'message' => $result['message']]);
+}
+```
+
+### forgot-password.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$phone = trim($_POST['phone'] ?? '');
+
+if (empty($phone)) {
+    echo json_encode(['success' => false, 'message' => 'Phone number is required.']);
+    exit();
+}
+
+$stmt = db()->prepare("SELECT id, phone_verified FROM users WHERE phone = ?");
+$stmt->execute([$phone]);
+$user = $stmt->fetch();
+
+if (!$user) {
+    echo json_encode(['success' => false, 'message' => 'No account found with that phone number.']);
+    exit();
+}
+
+if (!$user['phone_verified']) {
+    echo json_encode(['success' => false, 'message' => 'Phone not verified. Please register first.']);
+    exit();
+}
+
+try {
+    $otp = client()->auth->sendCustomOtp($phone, 'Your reset code: {{code}}', length: 6, expiry: 10);
+} catch (\Exception $e) {
+    echo json_encode(['success' => false, 'message' => 'Failed to send code: ' . $e->getMessage()]);
+    exit();
+}
+
+$hash = client()->auth->hash($otp['otp']);
+db()->prepare("UPDATE users SET login_otp_hash = ?, login_otp_created_at = NOW() WHERE id = ?")
+    ->execute([$hash, $user['id']]);
+
+$_SESSION['reset_user_id'] = $user['id'];
+
+echo json_encode(['success' => true, 'message' => 'Password reset code sent to your phone.']);
+```
+
+### reset-password.php
+
+```php
+<?php
+session_start();
+require_once __DIR__ . '/config.php';
+header('Content-Type: application/json');
+
+$userId      = $_SESSION['reset_user_id'] ?? null;
+$code        = trim($_POST['code'] ?? '');
+$newPassword = $_POST['new_password'] ?? '';
+
+if (!$userId) {
+    echo json_encode(['success' => false, 'message' => 'No pending reset. Please start from forgot password.']);
+    exit();
+}
+
+if (empty($code) || strlen($newPassword) < 6) {
+    echo json_encode(['success' => false, 'message' => 'Code and new password (min 6 chars) are required.']);
+    exit();
+}
+
+$stmt = db()->prepare("SELECT login_otp_hash, login_otp_created_at FROM users WHERE id = ?");
+$stmt->execute([$userId]);
+$user = $stmt->fetch();
+
+if (!$user || !$user['login_otp_hash']) {
+    echo json_encode(['success' => false, 'message' => 'No pending OTP. Please request a new code.']);
+    exit();
+}
+
+$result = client()->auth->verifyWithExpiry($code, $user['login_otp_hash'], $user['login_otp_created_at'], expiryMinutes: 10);
+
+if ($result['valid']) {
+    $newHash = password_hash($newPassword, PASSWORD_DEFAULT);
+    db()->prepare("UPDATE users SET password_hash = ?, login_otp_hash = NULL, login_otp_created_at = NULL WHERE id = ?")
+        ->execute([$newHash, $userId]);
+
+    unset($_SESSION['reset_user_id']);
+    echo json_encode(['success' => true, 'message' => 'Password updated! You can now log in.']);
+} else {
+    echo json_encode(['success' => false, 'message' => $result['message']]);
+}
+```
+
+---
+
 ## How It Works
 
 This system uses **two-factor authentication**. Every action (register, login, reset password) requires a 6-digit code sent to the user's phone via SMS.
