@@ -1,6 +1,6 @@
 # SendAfrica SMS Authentication System
 
-fully working register.............link: https://github.com/mohamed-sinani/sendafrica-test-sdk
+**Want the fully working sample code?** Grab it here: https://github.com/mohamed-sinani/sendafrica-test-sdk
 
 Phone-based authentication using the [SendAfrica PHP SDK](https://github.com/mohamed-sinani/sendafrica-test-sdk). Supports registration, login, and password reset — all verified via SMS OTP.
 
@@ -232,4 +232,4 @@ All backend files return JSON responses.
 
 ---
 
-fully working register.............link: https://github.com/mohamed-sinani/sendafrica-test-sdk
+**Want the fully working sample code?** Grab it here: https://github.com/mohamed-sinani/sendafrica-test-sdk
