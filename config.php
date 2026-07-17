@@ -2,7 +2,7 @@
 require_once __DIR__ . '/vendor/autoload.php';
 
 $config = [
-    'sendafrica_api_key' => '00d9ee6fbf3c57ada67a61450a31e087261cc234c7997efe7fb3bcc220b45a46',
+    'sendafrica_api_key' => 'paste your api key here',
     'db_host' => 'localhost',
     'db_name' => 'sendafrica_test',
     'db_user' => 'root',

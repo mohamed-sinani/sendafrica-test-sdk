@@ -4,7 +4,7 @@ require_once 'vendor/autoload.php';
 
 use SendAfrica\Client;
 
-$client = new Client('00d9ee6fbf3c57ada67a61450a31e087261cc234c7997efe7fb3bcc220b45a46');
+$client = new Client('paste your api key here');
 
 echo "Sending SMS...\n";
 
