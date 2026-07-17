@@ -2,7 +2,9 @@
 
 **Want the fully working sample code?** Grab it here: https://github.com/mohamed-sinani/sendafrica-test-sdk
 
-Phone-based authentication using the [SendAfrica PHP SDK](https://github.com/mohamed-sinani/sendafrica-test-sdk). Supports registration, login, and password reset — all verified via SMS OTP.
+**SendAfrica PHP SDK:** https://github.com/SendAfrica/sendafrica-php-sdk
+
+Phone-based authentication using the SendAfrica PHP SDK. Supports registration, login, and password reset — all verified via SMS OTP.
 
 ---
 
