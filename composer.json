@@ -1,0 +1,11 @@
+{
+    "repositories": [
+        {
+            "type": "vcs",
+            "url": "https://github.com/SendAfrica/sendafrica-php-sdk"
+        }
+    ],
+    "require": {
+        "sendafrica/php-sdk": "^2.0"
+    }
+}
