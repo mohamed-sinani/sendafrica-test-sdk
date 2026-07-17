@@ -167,7 +167,7 @@ class AuthService
             ];
         }
 
-        if (!$this->sms->verifyOtp($entered, $expected)) {
+        if (!$this->verifyHash($entered, $expected)) {
             return [
                 'valid' => false,
                 'expired' => false,
